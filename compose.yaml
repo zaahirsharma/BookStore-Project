@@ -1,0 +1,105 @@
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: bookstore
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Run ./backend/start.sh}"
+      USERS_DB_PASSWORD: "${USERS_DB_PASSWORD:?Run ./backend/start.sh}"
+      ORDERS_DB_PASSWORD: "${ORDERS_DB_PASSWORD:?Run ./backend/start.sh}"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./backend/mysql:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysqladmin --protocol=tcp -h 127.0.0.1 -uroot ping --silent && MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysql -uroot bookstore -Nse 'SELECT id FROM users LIMIT 0'"]
+      interval: 3s
+      timeout: 3s
+      retries: 35
+    networks: [sql]
+
+  mongo:
+    image: mongo:8.0
+    restart: unless-stopped
+    command: ["mongod", "--replSet", "bookstore", "--bind_ip_all"]
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand({ping: 1}).ok === 1 ? 0 : 1)"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+    networks: [catalog]
+
+  mongo-init:
+    image: mongo:8.0
+    depends_on:
+      mongo:
+        condition: service_healthy
+    entrypoint: ["mongosh", "mongodb://mongo:27017/?directConnection=true", "--quiet", "--file", "/init.js"]
+    volumes:
+      - ./backend/mongo-init.js:/init.js:ro
+    networks: [catalog]
+
+  users:
+    build: ./backend/user
+    restart: unless-stopped
+    environment:
+      USER_DB_URL: "jdbc:mysql://mysql:3306/bookstore?sslMode=DISABLED&allowPublicKeyRetrieval=true&connectTimeout=2500&socketTimeout=5000"
+      USER_DB_USER: bookstore_users
+      USER_DB_PASSWORD: "${USERS_DB_PASSWORD:?Run ./backend/start.sh}"
+      DEMO_CUSTOMER_PASSWORD: "${DEMO_CUSTOMER_PASSWORD:-CustomerDemo123!}"
+      DEMO_MANAGER_PASSWORD: "${DEMO_MANAGER_PASSWORD:-ManagerDemo123!}"
+    ports: ["127.0.0.1:8081:8080"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks: [default, sql]
+
+  books:
+    build: ./backend/python
+    restart: unless-stopped
+    environment:
+      BOOKSTORE_SERVICE: books
+      AUTH_URL: http://users:8080
+      INTERNAL_TOKEN: "${BOOKSTORE_INTERNAL_TOKEN:?Run ./backend/start.sh}"
+      MONGO_URI: mongodb://mongo:27017/bookstore?replicaSet=bookstore
+    ports: ["127.0.0.1:8082:8080"]
+    depends_on:
+      mongo-init:
+        condition: service_completed_successfully
+      users:
+        condition: service_started
+    networks: [default, catalog]
+
+  orders:
+    build: ./backend/python
+    restart: unless-stopped
+    environment:
+      BOOKSTORE_SERVICE: orders
+      AUTH_URL: http://users:8080
+      BOOKS_URL: http://books:8080
+      INTERNAL_TOKEN: "${BOOKSTORE_INTERNAL_TOKEN:?Run ./backend/start.sh}"
+      MYSQL_HOST: mysql
+      MYSQL_USER: bookstore_orders
+      MYSQL_PASSWORD: "${ORDERS_DB_PASSWORD:?Run ./backend/start.sh}"
+      BILLS_DIR: /data/bills
+    ports: ["127.0.0.1:8083:8080"]
+    volumes:
+      - bills:/data/bills
+    depends_on:
+      mysql:
+        condition: service_healthy
+      books:
+        condition: service_started
+    networks: [default, sql]
+
+networks:
+  sql:
+    internal: true
+  catalog:
+    internal: true
+
+volumes:
+  mysql_data:
+  mongo_data:
+  bills:

@@ -23,4 +23,7 @@ if [ ! -f .env ]; then
     )
 fi
 
+docker compose up --detach --wait mysql
+docker compose exec -T mysql sh -ec \
+    'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bookstore < /migrations/01-desktop-features.sql'
 exec docker compose up --build --detach

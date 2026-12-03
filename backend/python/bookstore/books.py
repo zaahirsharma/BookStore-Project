@@ -4,7 +4,7 @@ from hmac import compare_digest
 import re
 
 from bson import ObjectId
-from flask import request
+from flask import g, request
 from pymongo import MongoClient, ReturnDocument, timeout
 from pymongo.errors import PyMongoError
 from pymongo.write_concern import WriteConcern
@@ -23,10 +23,12 @@ class BookCatalog:
         db = self.client.get_default_database()
         self.books = db.books
         self.reservations = db.reservations
+        self.reviews = db.reviews
 
     def seed(self):
         with timeout(30):
             self.books.create_index([("title", 1), ("_id", 1)], name="catalog_title")
+            self.reviews.create_index([("book_id", 1), ("updated_at", -1), ("_id", 1)], name="reviews_by_book")
             books = (
                 ("000000000000000000000001", "Pride and Prejudice", "Jane Austen", 1299, 399, 20),
                 ("000000000000000000000002", "Emma", "Jane Austen", 1199, 349, 15),
@@ -97,6 +99,10 @@ def book_payload(book):
     return {"id": str(book["_id"]), **{field: book[field] for field in sorted(BOOK_FIELDS)}}
 
 
+def review_payload(review):
+    return {key: review[key] for key in ("user_id", "username", "rating", "comment")}
+
+
 def read_book(body, *, partial=False):
     if not body or not body.keys() <= BOOK_FIELDS or (not partial and body.keys() != BOOK_FIELDS):
         raise ApiError(400, f"Book fields: {', '.join(sorted(BOOK_FIELDS))}")
@@ -165,6 +171,43 @@ def create_books_app(catalog, auth_url, internal_token):
         if book is None:
             raise ApiError(404, "Book not found")
         return {"book": book_payload(book)}
+
+    def review_book(book_id):
+        if not BOOK_ID.fullmatch(book_id):
+            raise ApiError(404, "Book not found")
+        object_id = ObjectId(book_id)
+        if catalog.books.find_one({"_id": object_id}, {"_id": 1}) is None:
+            raise ApiError(404, "Book not found")
+        return object_id
+
+    @app.get("/api/books/<book_id>/reviews")
+    @require_user(auth_url, "CUSTOMER", "MANAGER")
+    def list_reviews(book_id):
+        object_id = review_book(book_id)
+        limit, offset = pagination(request.args.get("limit", "50"), request.args.get("offset", "0"))
+        results = list(catalog.reviews.find({"book_id": object_id})
+                       .sort([("updated_at", -1), ("_id", 1)]).skip(offset).limit(limit + 1))
+        return {"reviews": [review_payload(review) for review in results[:limit]],
+                "next_offset": offset + limit if len(results) > limit else None}
+
+    @app.put("/api/books/<book_id>/reviews/me")
+    @require_user(auth_url, "CUSTOMER")
+    def save_review(book_id):
+        object_id = review_book(book_id)
+        body = json_object()
+        rating = body.get("rating")
+        comment = body.get("comment")
+        if body.keys() != {"rating", "comment"} or type(rating) is not int or not 1 <= rating <= 5:
+            raise ApiError(400, "Rating must be an integer from 1 to 5")
+        if not isinstance(comment, str) or not 1 <= len(comment.strip()) <= 1000 or any(
+            (ord(character) < 32 and character not in "\n\r\t") or 0xD800 <= ord(character) <= 0xDFFF
+            for character in comment
+        ):
+            raise ApiError(400, "Enter a review of 1 to 1000 characters")
+        review = {"book_id": object_id, "user_id": g.user["id"], "username": g.user["username"],
+                  "rating": rating, "comment": comment.strip(), "updated_at": datetime.now(timezone.utc)}
+        catalog.reviews.update_one({"_id": f"{book_id}:{g.user['id']}"}, {"$set": review}, upsert=True)
+        return {"review": review_payload(review)}
 
     @app.post("/internal/reservations/<order_id>")
     def reserve_stock(order_id):

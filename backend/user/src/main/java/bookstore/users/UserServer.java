@@ -45,8 +45,8 @@ public final class UserServer {
         var env = System.getenv();
         var store = new UserStore(env.get("USER_DB_URL"), env.get("USER_DB_USER"), env.get("USER_DB_PASSWORD"));
         var app = new UserServer(store);
-        app.seed("customer", "customer@example.test", "CUSTOMER", env.get("DEMO_CUSTOMER_PASSWORD"));
-        app.seed("manager", "manager@example.test", "MANAGER", env.get("DEMO_MANAGER_PASSWORD"));
+        app.seed("customer", "CUSTOMER", env.get("DEMO_CUSTOMER_PASSWORD"));
+        app.seed("manager", "MANAGER", env.get("DEMO_MANAGER_PASSWORD"));
         var server = HttpServer.create(new InetSocketAddress(Integer.parseInt(env.getOrDefault("PORT", "8080"))), 64);
         server.createContext("/", app::handle);
         server.setExecutor(Executors.newFixedThreadPool(8));
@@ -54,12 +54,12 @@ public final class UserServer {
         System.out.println("BookStore user API listening on " + server.getAddress().getPort());
     }
 
-    private void seed(String name, String email, String role, String password) throws SQLException {
+    private void seed(String name, String role, String password) throws SQLException {
         if (password != null && store.findCredentials(name) == null) {
             if (password.length() < 8 || !validPasswordSize(password)) {
                 throw new IllegalArgumentException("Demo password for " + name + " must be at least 8 and at most 72 UTF-8 bytes");
             }
-            store.seedAccount(name, email, role, hashPassword(password));
+            store.seedAccount(name, role, hashPassword(password));
         }
     }
 
@@ -74,6 +74,10 @@ public final class UserServer {
                 case "/api/users" -> {
                     requireMethod(exchange, "POST");
                     register(exchange);
+                }
+                case "/api/users/me/email" -> {
+                    requireMethod(exchange, "PATCH");
+                    changeEmail(exchange);
                 }
                 case "/api/sessions" -> {
                     requireMethod(exchange, "POST");
@@ -93,29 +97,45 @@ public final class UserServer {
     }
 
     private void register(HttpExchange exchange) throws IOException, SQLException {
-        JsonNode body = readBody(exchange, Set.of("username", "email", "password"));
+        JsonNode body = readBody(exchange, Set.of("username", "password"));
         String username = body.path("username").asText().strip();
-        String email = body.path("email").asText().strip().toLowerCase(Locale.ROOT);
         String password = body.path("password").asText();
         if (!USERNAME.matcher(username).matches()) {
             throw new ApiError(400, "Username must be 3–32 letters, digits, periods, underscores, or hyphens");
-        }
-        if (email.length() > 254 || email.indexOf('@') > 64 || !EMAIL.matcher(email).matches()) {
-            throw new ApiError(400, "A valid email address is required");
         }
         if (password.length() < 8 || !validPasswordSize(password)) {
             throw new ApiError(400, "Password must be at least 8 characters and at most 72 UTF-8 bytes");
         }
         UserStore.Account account;
         try {
-            account = store.createCustomer(username.toLowerCase(Locale.ROOT), email, hashPassword(password));
+            account = store.createCustomer(username.toLowerCase(Locale.ROOT), hashPassword(password));
         } catch (SQLException error) {
             if (error.getErrorCode() == 1062) {
-                throw new ApiError(409, "Username or email is already registered");
+                throw new ApiError(409, "Username is already registered");
             }
             throw error;
         }
         send(exchange, 201, Map.of("user", account));
+    }
+
+    private void changeEmail(HttpExchange exchange) throws IOException, SQLException {
+        var account = requireAccount(sessionHash(exchange));
+        if (!account.role().equals("CUSTOMER")) {
+            throw new ApiError(403, "Email notifications are available to customer accounts");
+        }
+        var body = readBody(exchange, Set.of("email"));
+        String email = body.path("email").asText().strip().toLowerCase(Locale.ROOT);
+        if (!email.isEmpty() && (email.length() > 254 || email.indexOf('@') > 64 || !EMAIL.matcher(email).matches())) {
+            throw new ApiError(400, "Enter a valid email address or leave the field blank");
+        }
+        try {
+            send(exchange, 200, Map.of("user", store.updateEmail(account, email.isEmpty() ? null : email)));
+        } catch (SQLException error) {
+            if (error.getErrorCode() == 1062) {
+                throw new ApiError(409, "Email is already connected to an account");
+            }
+            throw error;
+        }
     }
 
     private void login(HttpExchange exchange) throws IOException, SQLException {
@@ -145,12 +165,7 @@ public final class UserServer {
             exchange.getResponseHeaders().set("Allow", "GET, DELETE");
             throw new ApiError(405, "Method not allowed");
         }
-        String header = exchange.getRequestHeaders().getFirst("Authorization");
-        var bearer = BEARER.matcher(header == null ? "" : header);
-        if (!bearer.matches()) {
-            throw new ApiError(401, "Valid authentication token required");
-        }
-        byte[] hash = tokenHash(bearer.group(1));
+        byte[] hash = sessionHash(exchange);
         if (method.equals("DELETE")) {
             if (!store.deleteSession(hash)) {
                 throw new ApiError(401, "Session is invalid");
@@ -158,11 +173,24 @@ public final class UserServer {
             exchange.sendResponseHeaders(204, -1);
             return;
         }
+        send(exchange, 200, Map.of("user", requireAccount(hash)));
+    }
+
+    private UserStore.Account requireAccount(byte[] hash) throws SQLException {
         var account = store.findSession(hash);
         if (account == null) {
             throw new ApiError(401, "Session is invalid");
         }
-        send(exchange, 200, Map.of("user", account));
+        return account;
+    }
+
+    private static byte[] sessionHash(HttpExchange exchange) {
+        String header = exchange.getRequestHeaders().getFirst("Authorization");
+        var bearer = BEARER.matcher(header == null ? "" : header);
+        if (!bearer.matches()) {
+            throw new ApiError(401, "Valid authentication token required");
+        }
+        return tokenHash(bearer.group(1));
     }
 
     private static JsonNode readBody(HttpExchange exchange, Set<String> fields) throws IOException {

@@ -1,0 +1,152 @@
+.root {
+    -fx-background-color: #f5f2ed;
+    -fx-font-family: "System";
+    -fx-font-size: 14px;
+    -fx-text-base-color: #292124;
+    -fx-focus-color: #864950;
+    -fx-faint-focus-color: #86495028;
+}
+
+.label {
+    -fx-text-fill: #292124;
+}
+
+.header {
+    -fx-background-color: #332127;
+    -fx-min-height: 68px;
+    -fx-padding: 12px 26px;
+    -fx-spacing: 16px;
+}
+
+.header .label {
+    -fx-text-fill: #fff6ef;
+}
+
+.brand {
+    -fx-font-family: "Georgia";
+    -fx-font-size: 25px;
+    -fx-font-weight: bold;
+}
+
+.header .header-role {
+    -fx-text-fill: #f1d6cf;
+}
+
+.navigation {
+    -fx-background-color: #eee7df;
+    -fx-padding: 26px 16px;
+    -fx-pref-width: 174px;
+}
+
+.page {
+    -fx-padding: 28px;
+}
+
+.entry-card {
+    -fx-padding: 28px;
+    -fx-background-color: #fffdfa;
+    -fx-background-radius: 12px;
+    -fx-border-color: #ddd2c7;
+    -fx-border-radius: 12px;
+}
+
+.page-title {
+    -fx-font-family: "Georgia";
+    -fx-font-size: 31px;
+    -fx-font-weight: bold;
+}
+
+.section-title {
+    -fx-font-size: 17px;
+    -fx-font-weight: bold;
+}
+
+.description {
+    -fx-text-fill: #605358;
+}
+
+.status {
+    -fx-background-color: #f2e5e5;
+    -fx-background-radius: 5px;
+    -fx-padding: 7px 10px;
+}
+
+.button {
+    -fx-background-color: #fffdfa;
+    -fx-background-radius: 6px;
+    -fx-border-color: #d1c2b9;
+    -fx-border-radius: 6px;
+    -fx-min-height: 36px;
+    -fx-padding: 6px 12px;
+    -fx-cursor: hand;
+}
+
+.button:hover {
+    -fx-background-color: #f4e9e5;
+}
+
+.button.primary {
+    -fx-background-color: #703d48;
+    -fx-border-color: #703d48;
+    -fx-text-fill: white;
+    -fx-font-weight: bold;
+}
+
+.button.primary:hover {
+    -fx-background-color: #58303a;
+}
+
+.button.nav-link {
+    -fx-alignment: center-left;
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-font-weight: bold;
+}
+
+.button.nav-link:hover, .button.nav-link:focused {
+    -fx-background-color: #e3d6ce;
+}
+
+.button:focused, .button.primary:focused, .button.nav-link:focused {
+    -fx-border-color: -fx-focus-color;
+    -fx-border-width: 2px;
+    -fx-border-insets: -2px;
+}
+
+.text-field, .combo-box, .date-picker, .spinner {
+    -fx-min-height: 36px;
+}
+
+.table-view {
+    -fx-background-color: #fffdfa;
+    -fx-border-color: #ddd2c7;
+    -fx-border-radius: 5px;
+    -fx-background-radius: 5px;
+    -fx-padding: 2px;
+}
+
+.table-view:focused {
+    -fx-border-color: -fx-focus-color;
+}
+
+.table-view .column-header, .table-view .filler {
+    -fx-background-color: #eee7df;
+    -fx-min-height: 36px;
+}
+
+.table-view .column-header .label {
+    -fx-alignment: center-left;
+    -fx-padding: 0 8px;
+}
+
+.table-row-cell {
+    -fx-cell-size: 38px;
+}
+
+.table-row-cell:filled:selected {
+    -fx-background: #703d48;
+}
+
+.table-cell {
+    -fx-padding: 6px 8px;
+}

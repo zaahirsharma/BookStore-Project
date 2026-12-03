@@ -1,4 +1,5 @@
 import json
+from datetime import date, datetime, time
 import re
 import uuid
 
@@ -10,6 +11,9 @@ from .http import ApiError, create_app, json_object, require_user
 from .validation import UUID4, checkout_items, pagination
 
 KEY = re.compile(r"[A-Za-z0-9._-]{1,128}")
+ORDER_COLUMNS = """
+    o.id, o.customer_id, u.username AS customer_username, o.payment_status, o.total_cents, o.created_at
+"""
 
 
 def order_summary(row):
@@ -103,6 +107,13 @@ class OrderStore:
                         for item in items
                     ],
                 )
+                cursor.execute(
+                    """
+                    INSERT INTO bill_emails (order_id, recipient)
+                    SELECT %s, email FROM users WHERE id = %s AND email IS NOT NULL
+                    """,
+                    (order_id, checkout["user_id"]),
+                )
                 order = self.read_order(cursor, order_id)
                 # The file is written under the stable order ID. It only becomes
                 # accessible from the API when the SQL transaction commits.
@@ -117,7 +128,14 @@ class OrderStore:
     @staticmethod
     def read_order(cursor, order_id):
         cursor.execute(
-            "SELECT id, customer_id, payment_status, total_cents, created_at FROM orders WHERE id = %s",
+            f"""
+            SELECT {ORDER_COLUMNS}, mail.recipient AS email_recipient,
+                CASE WHEN mail.order_id IS NULL THEN 'NOT_QUEUED'
+                     WHEN mail.sent_at IS NULL THEN 'QUEUED' ELSE 'SENT' END AS email_status
+            FROM orders o JOIN users u ON u.id = o.customer_id
+            LEFT JOIN bill_emails mail ON mail.order_id = o.id
+            WHERE o.id = %s
+            """,
             (order_id,),
         )
         row = cursor.fetchone()
@@ -136,16 +154,41 @@ class OrderStore:
         with self.connect() as connection, connection.cursor() as cursor:
             return self.read_order(cursor, order_id)
 
-    def list_orders(self, limit, offset):
+    def list_orders(self, limit, offset, *, customer_id=None, dates=None, include_items=False):
+        conditions = []
+        args = []
+        if customer_id is not None:
+            conditions.append("o.customer_id = %s")
+            args.append(customer_id)
+        if dates is not None:
+            conditions.append("o.created_at BETWEEN %s AND %s")
+            args.extend(dates)
+        where = "WHERE " + " AND ".join(conditions) if conditions else ""
         with self.connect() as connection, connection.cursor() as cursor:
             cursor.execute(
-                """
-                SELECT id, customer_id, payment_status, total_cents, created_at
-                FROM orders ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s
+                f"""
+                SELECT {ORDER_COLUMNS} FROM orders o JOIN users u ON u.id = o.customer_id
+                {where} ORDER BY o.created_at DESC, o.id DESC LIMIT %s OFFSET %s
                 """,
-                (limit, offset),
+                (*args, limit + 1, offset),
             )
-            return [order_summary(row) for row in cursor.fetchall()]
+            rows = cursor.fetchall()
+            orders = [order_summary(row) for row in rows[:limit]]
+            if include_items and orders:
+                items_by_order = {order["id"]: [] for order in orders}
+                parameters = ", ".join(["%s"] * len(orders))
+                cursor.execute(
+                    f"""
+                    SELECT order_id, book_id, mode, title, quantity, unit_price_cents
+                    FROM order_items WHERE order_id IN ({parameters}) ORDER BY book_id, mode
+                    """,
+                    tuple(items_by_order),
+                )
+                for item in cursor.fetchall():
+                    items_by_order[item.pop("order_id")].append(item)
+                for order in orders:
+                    order["items"] = items_by_order[order["id"]]
+            return {"orders": orders, "next_offset": offset + limit if len(rows) > limit else None}
 
     def update_payment(self, order_id, status):
         with self.connect() as connection, connection.cursor() as cursor:
@@ -167,6 +210,50 @@ class OrderStore:
             )
             return [row["id"] for row in cursor.fetchall()]
 
+    def deliver_pending_bill(self, mailer):
+        with self.connect() as connection, connection.cursor() as cursor:
+            connection.begin()
+            cursor.execute(
+                """
+                SELECT order_id, recipient, attempts FROM bill_emails
+                WHERE sent_at IS NULL AND next_attempt_at <= CURRENT_TIMESTAMP
+                ORDER BY next_attempt_at, order_id LIMIT 1 FOR UPDATE SKIP LOCKED
+                """
+            )
+            pending = cursor.fetchone()
+            if pending is None:
+                return False
+            order_id = pending["order_id"]
+            attempt = pending["attempts"] + 1
+            # Release the row lock before SMTP. A crashed worker leaves the bill eligible for retry.
+            cursor.execute(
+                """
+                UPDATE bill_emails SET attempts = %s,
+                    next_attempt_at = CURRENT_TIMESTAMP + INTERVAL 2 MINUTE
+                WHERE order_id = %s
+                """,
+                (attempt, order_id),
+            )
+            connection.commit()
+            if mailer.send(order_id, pending["recipient"]):
+                cursor.execute(
+                    """
+                    UPDATE bill_emails SET sent_at = CURRENT_TIMESTAMP
+                    WHERE order_id = %s AND attempts = %s
+                    """,
+                    (order_id, attempt),
+                )
+            else:
+                delay = min(300, 5 * 2 ** min(pending["attempts"], 6))
+                cursor.execute(
+                    """
+                    UPDATE bill_emails SET next_attempt_at = TIMESTAMPADD(SECOND, %s, CURRENT_TIMESTAMP)
+                    WHERE order_id = %s AND attempts = %s
+                    """,
+                    (delay, order_id, attempt),
+                )
+            return True
+
 
 class Inventory:
     def __init__(self, url, token):
@@ -187,6 +274,21 @@ class Inventory:
             return {"items": response.json()["items"]}
         except (requests.RequestException, ValueError, KeyError) as error:
             raise ApiError(503, "Checkout is pending. Retry with the same Idempotency-Key") from error
+
+
+def order_dates(start, through):
+    if start is None and through is None:
+        return None
+    if not all(value and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value) for value in (start, through)):
+        raise ApiError(400, "Supply from and through dates in YYYY-MM-DD format")
+    try:
+        first = date.fromisoformat(start)
+        last = date.fromisoformat(through)
+    except ValueError as error:
+        raise ApiError(400, "Invalid report date") from error
+    if first > last:
+        raise ApiError(400, "The start date must be on or before the end date")
+    return datetime.combine(first, time.min), datetime.combine(last, time.max)
 
 
 def create_orders_app(store, inventory, bills, auth_url):
@@ -228,8 +330,14 @@ def create_orders_app(store, inventory, bills, auth_url):
     @require_user(auth_url, "MANAGER")
     def list_orders():
         limit, offset = pagination(request.args.get("limit", "50"), request.args.get("offset", "0"))
-        results = store.list_orders(limit + 1, offset)
-        return {"orders": results[:limit], "next_offset": offset + limit if len(results) > limit else None}
+        dates = order_dates(request.args.get("from"), request.args.get("through"))
+        return store.list_orders(limit, offset, dates=dates, include_items=request.args.get("include_items") == "1")
+
+    @app.get("/api/orders/mine")
+    @require_user(auth_url, "CUSTOMER")
+    def my_orders():
+        limit, offset = pagination(request.args.get("limit", "50"), request.args.get("offset", "0"))
+        return store.list_orders(limit, offset, customer_id=g.user["id"])
 
     @app.get("/api/orders/<order_id>")
     @require_user(auth_url, "CUSTOMER", "MANAGER")

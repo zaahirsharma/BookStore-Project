@@ -10,6 +10,7 @@ services:
     volumes:
       - mysql_data:/var/lib/mysql
       - ./backend/mysql:/docker-entrypoint-initdb.d:ro
+      - ./backend/mysql-migrations:/migrations:ro
     healthcheck:
       test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysqladmin --protocol=tcp -h 127.0.0.1 -uroot ping --silent && MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysql -uroot bookstore -Nse 'SELECT id FROM users LIMIT 0'"]
       interval: 3s
@@ -83,6 +84,12 @@ services:
       MYSQL_USER: bookstore_orders
       MYSQL_PASSWORD: "${ORDERS_DB_PASSWORD:?Run ./backend/start.sh}"
       BILLS_DIR: /data/bills
+      SMTP_HOST: "${SMTP_HOST:-mailpit}"
+      SMTP_PORT: "${SMTP_PORT:-1025}"
+      SMTP_FROM: "${SMTP_FROM:-bills@bookstore.example.test}"
+      SMTP_STARTTLS: "${SMTP_STARTTLS:-false}"
+      SMTP_USERNAME: "${SMTP_USERNAME:-}"
+      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
     ports: ["127.0.0.1:8083:8080"]
     volumes:
       - bills:/data/bills
@@ -91,7 +98,19 @@ services:
         condition: service_healthy
       books:
         condition: service_started
+      mailpit:
+        condition: service_started
     networks: [default, sql]
+
+  mailpit:
+    image: axllent/mailpit:v1.27.4
+    restart: unless-stopped
+    environment:
+      MP_DATABASE: /data/mailpit.db
+    volumes:
+      - mailpit:/data
+    ports: ["127.0.0.1:8025:8025"]
+    networks: [default]
 
 networks:
   sql:
@@ -103,3 +122,4 @@ volumes:
   mysql_data:
   mongo_data:
   bills:
+  mailpit:

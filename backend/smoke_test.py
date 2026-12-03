@@ -88,16 +88,23 @@ def main():
     manager = login("manager", os.environ.get("DEMO_MANAGER_PASSWORD", "ManagerDemo123!"))["token"]
     other = login("customer", os.environ.get("DEMO_CUSTOMER_PASSWORD", "CustomerDemo123!"))["token"]
     credentials = {"username": f"reader_{run_id}", "password": "LocalSmoke-123!"}
-    account = {**credentials, "email": f"reader-{run_id}@example.test"}
-    expect(400, "POST", USERS + "/api/users", body={**account, "email": "invalid"})
-    expect(400, "POST", USERS + "/api/users", body={**account, "role": "MANAGER"})
-    registered = expect(201, "POST", USERS + "/api/users", body=account)["user"]
+    address = f"reader-{run_id}@example.test"
+    expect(400, "POST", USERS + "/api/users", body={**credentials, "email": address})
+    expect(400, "POST", USERS + "/api/users", body={**credentials, "role": "MANAGER"})
+    registered = expect(201, "POST", USERS + "/api/users", body=credentials)["user"]
     assert_equal(registered["role"], "CUSTOMER", "Registered role")
-    expect(409, "POST", USERS + "/api/users", body=account)
+    assert_equal(registered["email"], None, "New account has no email")
+    expect(409, "POST", USERS + "/api/users", body=credentials)
     expect(401, "POST", USERS + "/api/sessions", body={**credentials, "password": "wrong"})
     customer = measure("Login", lambda: login(**credentials))["token"]
     session = expect(200, "GET", USERS + "/api/session", token=customer)
     assert_equal(session["user"]["id"], registered["id"], "Session account")
+    assert_equal(session["user"]["email"], None, "Signed in without email")
+
+    email_path = USERS + "/api/users/me/email"
+    expect(401, "PATCH", email_path, body={"email": address})
+    expect(403, "PATCH", email_path, token=manager, body={"email": address})
+    expect(400, "PATCH", email_path, token=customer, body={"email": "invalid"})
 
     book_path = BOOKS + "/api/books"
     book = {
@@ -118,6 +125,15 @@ def main():
     found = measure("Catalog search", lambda: search(book["author"].upper()))
     assert_equal([item["id"] for item in found], [book_id], "Author search")
     assert_equal([item["id"] for item in search("<Story> " + run_id)], [book_id], "Title search")
+    reviews = f"{book_path}/{book_id}/reviews"
+    expect(401, "GET", reviews)
+    expect(403, "PUT", reviews + "/me", token=manager, body={"rating": 5, "comment": "Manager review"})
+    expect(400, "PUT", reviews + "/me", token=customer, body={"rating": 6, "comment": "Invalid rating"})
+    expect(200, "PUT", reviews + "/me", token=customer, body={"rating": 4, "comment": "First review"})
+    expect(200, "PUT", reviews + "/me", token=customer, body={"rating": 5, "comment": "Updated review"})
+    displayed = expect(200, "GET", reviews, token=other)["reviews"]
+    assert_equal(displayed, [{"user_id": registered["id"], "username": registered["username"],
+                              "rating": 5, "comment": "Updated review"}], "Saved and edited review")
 
     orders = ORDERS + "/api/orders"
     cart = {"items": [
@@ -132,6 +148,8 @@ def main():
     order_id = placed["id"]
     assert_equal(placed["payment_status"], "PENDING", "New payment status")
     assert_equal(placed["total_cents"], 2197, "Mixed checkout total")
+    assert_equal(placed["email_status"], "NOT_QUEUED", "Checkout without a notification email")
+    assert_equal(placed["email_recipient"], None, "No recipient for email-free order")
     assert_equal(search(book["author"])[0]["available_copies"], 2, "Reserved stock")
 
     replay = expect(200, "POST", orders, token=customer, body=cart, key=key)["order"]
@@ -142,16 +160,38 @@ def main():
     expect(409, "POST", orders, token=customer, body=unavailable_cart, key=str(uuid4()))
     assert_equal(search(book["author"])[0]["available_copies"], 2, "Stock after rejected checkout")
 
+    updated = expect(200, "PATCH", email_path, token=customer, body={"email": address.upper()})["user"]
+    assert_equal(updated["email"], address, "Saved notification email")
+    second = {**credentials, "username": f"second_{run_id}"}
+    assert_equal(expect(201, "POST", USERS + "/api/users", body=second)["user"]["email"], None,
+                 "Another customer can have no email")
+    second_token = login(**second)["token"]
+    expect(409, "PATCH", email_path, token=second_token, body={"email": address})
+    expect(204, "DELETE", USERS + "/api/session", token=second_token)
+    assert_equal(expect(200, "GET", USERS + "/api/session", token=customer)["user"]["email"], address,
+                 "Session reflects notification settings")
+
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [
             pool.submit(call, "POST", orders, token=customer, body={"items": [cart["items"][1]]},
                         key=str(uuid4()))
             for _ in range(2)
         ]
-        assert_equal(sorted(future.result()[0] for future in futures), [201, 409], "Concurrent stock check")
+        responses = [future.result() for future in futures]
+        assert_equal(sorted(status for status, _ in responses), [201, 409], "Concurrent stock check")
+        emailed_order = next(body["order"] for status, body in responses if status == 201)
+        assert_equal(emailed_order["email_recipient"], address, "New bill uses the notification address")
     assert_equal(search(book["author"])[0]["available_copies"], 0, "Stock after concurrent orders")
+    assert_equal(expect(200, "PATCH", email_path, token=customer, body={"email": ""})["user"]["email"], None,
+                 "Customer can turn off email notifications")
 
     expect(403, "GET", orders, token=customer)
+    expect(403, "GET", f"{orders}/mine", token=manager)
+    owned = expect(200, "GET", f"{orders}/mine", token=customer)["orders"]
+    assert_equal({order["customer_id"] for order in owned}, {registered["id"]}, "Order history owner")
+    assert_equal(order_id in {order["id"] for order in owned}, True, "New order in customer history")
+    other_history = expect(200, "GET", f"{orders}/mine", token=other)["orders"]
+    assert_equal(order_id in {order["id"] for order in other_history}, False, "Order hidden from another customer")
     expect(404, "GET", f"{orders}/{order_id}", token=other)
     expect(404, "GET", f"{ORDERS}{placed['bill_url']}", token=other)
     listing = measure("Manager order list", lambda: expect(200, "GET", orders, token=manager)["orders"])
@@ -160,11 +200,35 @@ def main():
     expect(200, "PATCH", f"{orders}/{order_id}/payment", token=manager, body={"payment_status": "PAID"})
     detail = expect(200, "GET", f"{orders}/{order_id}", token=customer)["order"]
     assert_equal(detail["payment_status"], "PAID", "Updated payment status")
+    assert_equal(detail["email_status"], "NOT_QUEUED", "Adding an address did not queue earlier bills")
+
+    order_date = placed["created_at"][:10]
+    report_query = {"from": order_date, "through": order_date, "include_items": 1, "limit": 1, "offset": 0}
+    while True:
+        report = expect(200, "GET", f"{orders}?{urlencode(report_query)}", token=manager)
+        match = next((order for order in report["orders"] if order["id"] == order_id), None)
+        if match is not None:
+            assert_equal(match["payment_status"], "PAID", "Sales report payment status")
+            assert_equal(match["items"], detail["items"], "Paginated sales report line items")
+            break
+        if report["next_offset"] is None:
+            raise AssertionError("Sales report is missing the paid order")
+        report_query["offset"] = report["next_offset"]
+    assert_equal(expect(200, "GET", f"{orders}?from=2000-01-01&through=2000-01-01",
+                        token=manager)["orders"], [], "Sales report date range")
+    expect(400, "GET", f"{orders}?from={order_date}", token=manager)
 
     bill = expect(200, "GET", f"{ORDERS}{placed['bill_url']}", token=manager)
     for text in (order_id, f"The &lt;Story&gt; {run_id}", "$13.99", "$3.99", "$21.97"):
         if text not in bill:
             raise AssertionError(f"Bill is missing {text!r}")
+    deadline = monotonic() + 25
+    while emailed_order["email_status"] != "SENT" and monotonic() < deadline:
+        assert_equal(emailed_order["email_status"], "QUEUED", "Unsent bill status")
+        sleep(1)
+        emailed_order = expect(200, "GET", f"{orders}/{emailed_order['id']}", token=customer)["order"]
+    assert_equal(emailed_order["email_status"], "SENT", "Default local SMTP accepted the HTML bill")
+    assert_equal(emailed_order["email_recipient"], address, "Queued bill retains its original recipient")
     expect(204, "DELETE", USERS + "/api/session", token=customer)
     expect(401, "GET", USERS + "/api/session", token=customer)
     expect(401, "GET", book_path, token=customer)

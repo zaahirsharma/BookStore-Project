@@ -9,6 +9,7 @@ from waitress import serve
 from .bills import BillFiles
 from .books import BookCatalog, create_books_app
 from .http import ApiError
+from .mail import BillMailer
 from .orders import Inventory, OrderStore, create_orders_app
 
 
@@ -27,6 +28,18 @@ def recover_checkouts(store, inventory, bills):
         except pymysql.MySQLError as error:
             logger.warning("Checkout recovery could not read MySQL (%s)", type(error).__name__)
         time.sleep(5)
+
+
+def send_bill_emails(store, mailer):
+    logger = logging.getLogger("bookstore.mail")
+    while True:
+        try:
+            for _ in range(10):
+                if not store.deliver_pending_bill(mailer):
+                    break
+        except pymysql.MySQLError as error:
+            logger.warning("Could not update the bill email queue (%s)", type(error).__name__)
+        time.sleep(2)
 
 
 def main():
@@ -51,6 +64,9 @@ def main():
         bills = BillFiles(os.environ["BILLS_DIR"])
         app = create_orders_app(store, inventory, bills, auth_url)
         threading.Thread(target=recover_checkouts, args=(store, inventory, bills), daemon=True).start()
+        if os.environ.get("SMTP_HOST"):
+            threading.Thread(target=send_bill_emails, args=(store, BillMailer(bills, os.environ)),
+                             daemon=True).start()
     else:
         raise ValueError(f"Unknown backend service: {service}")
 

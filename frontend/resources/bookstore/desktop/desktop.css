@@ -1,25 +1,25 @@
 .root {
-    -fx-background-color: #f5f2ed;
+    -fx-background-color: #f8f5ef;
     -fx-font-family: "System";
     -fx-font-size: 14px;
-    -fx-text-base-color: #292124;
-    -fx-focus-color: #864950;
-    -fx-faint-focus-color: #86495028;
+    -fx-text-base-color: #202b25;
+    -fx-focus-color: #39745b;
+    -fx-faint-focus-color: #39745b26;
 }
 
 .label {
-    -fx-text-fill: #292124;
+    -fx-text-fill: #202b25;
 }
 
 .header {
-    -fx-background-color: #332127;
+    -fx-background-color: #20392e;
     -fx-min-height: 68px;
     -fx-padding: 12px 26px;
     -fx-spacing: 16px;
 }
 
 .header .label {
-    -fx-text-fill: #fff6ef;
+    -fx-text-fill: #fffaf0;
 }
 
 .brand {
@@ -29,11 +29,12 @@
 }
 
 .header .header-role {
-    -fx-text-fill: #f1d6cf;
+    -fx-text-fill: #d5e4d8;
 }
 
 .navigation {
-    -fx-background-color: #eee7df;
+    -fx-background-color: #ede8dc;
+    -fx-border-color: transparent #e0d9ca transparent transparent;
     -fx-padding: 26px 16px;
     -fx-pref-width: 174px;
 }
@@ -52,7 +53,7 @@
 
 .page-title {
     -fx-font-family: "Georgia";
-    -fx-font-size: 31px;
+    -fx-font-size: 36px;
     -fx-font-weight: bold;
 }
 
@@ -62,11 +63,11 @@
 }
 
 .description {
-    -fx-text-fill: #605358;
+    -fx-text-fill: #516157;
 }
 
 .status {
-    -fx-background-color: #f2e5e5;
+    -fx-background-color: #e3ede2;
     -fx-background-radius: 5px;
     -fx-padding: 7px 10px;
 }
@@ -82,18 +83,18 @@
 }
 
 .button:hover {
-    -fx-background-color: #f4e9e5;
+    -fx-background-color: #eaece3;
 }
 
 .button.primary {
-    -fx-background-color: #703d48;
-    -fx-border-color: #703d48;
+    -fx-background-color: #2b5b46;
+    -fx-border-color: #2b5b46;
     -fx-text-fill: white;
     -fx-font-weight: bold;
 }
 
 .button.primary:hover {
-    -fx-background-color: #58303a;
+    -fx-background-color: #214634;
 }
 
 .button.nav-link {
@@ -104,7 +105,7 @@
 }
 
 .button.nav-link:hover, .button.nav-link:focused {
-    -fx-background-color: #e3d6ce;
+    -fx-background-color: #dfdfd1;
 }
 
 .button:focused, .button.primary:focused, .button.nav-link:focused {
@@ -130,7 +131,7 @@
 }
 
 .table-view .column-header, .table-view .filler {
-    -fx-background-color: #eee7df;
+    -fx-background-color: #eee9dd;
     -fx-min-height: 36px;
 }
 
@@ -144,9 +145,182 @@
 }
 
 .table-row-cell:filled:selected {
-    -fx-background: #703d48;
+    -fx-background-color: #2b5b46;
+}
+
+.table-row-cell:filled:selected .table-cell {
+    -fx-text-fill: #fffaf0;
 }
 
 .table-cell {
     -fx-padding: 6px 8px;
+}
+
+.shopping-list, .shopping-list .virtual-flow, .shopping-list .list-cell {
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+}
+
+.shopping-list {
+    -fx-padding: 0;
+}
+
+.shopping-list .list-cell {
+    -fx-padding: 0 5px 8px 1px;
+}
+
+.shopping-list .list-cell:focused .book-row,
+.shopping-list .list-cell:focused .cart-row {
+    -fx-border-color: -fx-focus-color;
+}
+
+.book-row, .cart-row, .cart-summary, .cart-bar {
+    -fx-background-color: #fffefa;
+    -fx-background-radius: 10px;
+    -fx-border-color: #e4ded1;
+    -fx-border-radius: 10px;
+}
+
+.book-row, .cart-row {
+    -fx-padding: 10px 12px;
+}
+
+.book-row {
+    -fx-spacing: 12px;
+}
+
+.cart-row {
+    -fx-spacing: 8px;
+}
+
+.book-jacket {
+    -fx-alignment: center;
+    -fx-font-family: "Georgia";
+    -fx-font-size: 25px;
+    -fx-text-fill: #fff8e9;
+    -fx-min-width: 46px;
+    -fx-min-height: 65px;
+    -fx-background-radius: 3px 6px 6px 3px;
+    -fx-border-color: transparent transparent transparent #ffffff45;
+    -fx-border-width: 0 0 0 4px;
+}
+
+.jacket-0 { -fx-background-color: #415f51; }
+.jacket-1 { -fx-background-color: #825046; }
+.jacket-2 { -fx-background-color: #544c65; }
+.jacket-3 { -fx-background-color: #82633d; }
+
+.book-title {
+    -fx-font-family: "Georgia";
+    -fx-font-size: 19px;
+    -fx-font-weight: bold;
+}
+
+.cart-row .book-title {
+    -fx-font-size: 16px;
+}
+
+.book-author {
+    -fx-text-fill: #516157;
+}
+
+.stock, .stock-empty {
+    -fx-background-radius: 8px;
+    -fx-padding: 3px 7px;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+}
+
+.stock {
+    -fx-background-color: #e5efe6;
+    -fx-text-fill: #28533d;
+}
+
+.stock-empty {
+    -fx-background-color: #f3e6dc;
+    -fx-text-fill: #773e29;
+}
+
+.button.text-button {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-min-height: 26px;
+    -fx-padding: 3px 5px;
+    -fx-text-fill: #2b5b46;
+}
+
+.button.text-button:hover {
+    -fx-underline: true;
+}
+
+.button.text-button:focused {
+    -fx-border-color: -fx-focus-color;
+}
+
+.buy-offer, .rent-offer {
+    -fx-background-radius: 8px;
+    -fx-padding: 7px 9px;
+}
+
+.buy-offer { -fx-background-color: #edf2e8; }
+.rent-offer { -fx-background-color: #f1ece3; }
+
+.offer-price {
+    -fx-font-weight: bold;
+}
+
+.quantity-stepper {
+    -fx-spacing: 2px;
+}
+
+.quantity-stepper .button {
+    -fx-min-width: 32px;
+    -fx-min-height: 32px;
+    -fx-padding: 3px 5px;
+    -fx-font-weight: bold;
+    -fx-font-size: 14px;
+}
+
+.quantity-stepper .quantity-value {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-font-weight: normal;
+}
+
+.quantity-stepper .quantity-value:hover {
+    -fx-background-color: #e9ece3;
+    -fx-border-color: #d1c2b9;
+}
+
+.quantity-stepper .quantity-value:focused {
+    -fx-border-color: -fx-focus-color;
+}
+
+.cart-bar {
+    -fx-padding: 10px 14px;
+}
+
+.cart-count, .cart-bar-total {
+    -fx-font-weight: bold;
+}
+
+.cart-bar-total {
+    -fx-font-size: 18px;
+}
+
+.cart-summary {
+    -fx-min-width: 202px;
+    -fx-pref-width: 224px;
+    -fx-max-width: 224px;
+    -fx-padding: 15px;
+}
+
+.cart-total {
+    -fx-font-family: "Georgia";
+    -fx-font-size: 28px;
+    -fx-font-weight: bold;
+}
+
+.empty-state {
+    -fx-text-fill: #516157;
 }

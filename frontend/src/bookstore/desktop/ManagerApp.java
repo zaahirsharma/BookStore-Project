@@ -1,7 +1,9 @@
 package bookstore.desktop;
 
 import javafx.application.Application;
+import javafx.collections.FXCollections;
 import javafx.scene.control.Button;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.DatePicker;
 import javafx.scene.control.Label;
@@ -17,17 +19,24 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import static bookstore.desktop.DesktopApp.*;
 import static bookstore.desktop.Models.*;
 
 public final class ManagerApp {
-    private record Bestseller(String title, long copies) {}
-    private record Sales(List<Order> orders, long paidValue, List<Bestseller> bestsellers) {}
+    record Bestseller(String title, long purchases, long rentals) {
+        long copies() {
+            return purchases + rentals;
+        }
+    }
+
+    record Sales(List<Order> orders, long paidValue, List<Bestseller> bestsellers) {}
 
     private final DesktopApp app;
     private final Session session;
     private String inventoryQuery = "";
+    private boolean includeTestBooks;
 
     ManagerApp(DesktopApp app, Session session) {
         this.app = app;
@@ -79,24 +88,33 @@ public final class ManagerApp {
         keyword.setAccessibleText("Search by title or author");
         HBox.setHgrow(keyword, Priority.ALWAYS);
         TableView<Book> books = bookTable();
-        Runnable search = () -> loadInventory(keyword.getText(), books, null);
-        keyword.setOnAction(event -> search.run());
+        var fetched = FXCollections.<Book>observableArrayList();
+        CheckBox testBooks = new CheckBox("Show test listings");
+        testBooks.setSelected(includeTestBooks);
+        Runnable filter = () -> books.getItems().setAll(fetched.stream()
+                .filter(book -> includeTestBooks || !book.testListing()).toList());
+        testBooks.setOnAction(event -> {
+            includeTestBooks = testBooks.isSelected();
+            filter.run();
+        });
+        Consumer<String> search = saved -> {
+            String query = keyword.getText().strip();
+            app.perform("Loading inventory…", () -> app.api.search(session, query), results -> {
+                inventoryQuery = query;
+                fetched.setAll(results);
+                filter.run();
+                if (saved != null) {
+                    app.tell("Saved " + saved + ".");
+                }
+            });
+        };
+        keyword.setOnAction(event -> search.accept(null));
         Button edit = button("Edit selected book", () -> showBookForm(books.getSelectionModel().getSelectedItem()));
         edit.disableProperty().bind(books.getSelectionModel().selectedItemProperty().isNull());
         app.showPage("Inventory", "Search by title or author, add a book, or update an existing title.",
-                actions(keyword, button("Search", search)), books,
+                actions(keyword, button("Search", () -> search.accept(null)), testBooks), books,
                 actions(primary("Add book", () -> showBookForm(null)), edit));
-        loadInventory(keyword.getText(), books, savedTitle);
-    }
-
-    private void loadInventory(String keyword, TableView<Book> books, String savedTitle) {
-        inventoryQuery = keyword;
-        app.perform("Loading inventory…", () -> app.api.search(session, keyword), results -> {
-            books.getItems().setAll(results);
-            if (savedTitle != null) {
-                app.tell("Saved " + savedTitle + ".");
-            }
-        });
+        search.accept(savedTitle);
     }
 
     private void showBookForm(Book existing) {
@@ -171,8 +189,9 @@ public final class ManagerApp {
         throughLabel.setLabelFor(through);
         Label totals = label("", "section-title");
         TableView<Order> orders = orderTable(true);
-        TableView<Bestseller> bestsellers = table(List.of(), "No paid purchases in this period",
-                column("Title", Bestseller::title, 3), column("Copies sold", Bestseller::copies, 1));
+        TableView<Bestseller> bestsellers = table(List.of(), "No books ordered in this period",
+                column("Title", Bestseller::title, 3), column("Purchases", Bestseller::purchases, 1),
+                column("Rentals", Bestseller::rentals, 1), column("Total ordered", Bestseller::copies, 1));
         Runnable refresh = () -> {
             LocalDate first = from.getValue();
             LocalDate last = through.getValue();
@@ -186,28 +205,28 @@ public final class ManagerApp {
                 bestsellers.getItems().setAll(report.bestsellers());
             });
         };
-        app.showPage("Sales reports", "Review orders by UTC date and rank books by paid purchase quantity.",
-                actions(fromLabel, from, throughLabel, through, primary("Apply", refresh)),
+        app.showPage("Sales reports", "Rank books by copies ordered, including purchases and rentals, within the UTC date range.",
+                actions(fromLabel, from, throughLabel, through, primary("Refresh report", refresh)),
                 totals, orders, label("Best sellers", "section-title"), bestsellers);
         refresh.run();
     }
 
-    private static Sales sales(List<Order> orders) {
-        Map<String, Bestseller> booksSold = new HashMap<>();
+    static Sales sales(List<Order> orders) {
+        Map<String, Bestseller> booksOrdered = new HashMap<>();
         long paidValue = 0;
         for (Order order : orders) {
-            if (order.paymentStatus() != Payment.PAID) {
-                continue;
+            if (order.paymentStatus() == Payment.PAID) {
+                paidValue += order.totalCents();
             }
-            paidValue += order.totalCents();
             for (OrderLine line : order.items()) {
-                if (line.mode() == Mode.BUY) {
-                    booksSold.merge(line.bookId(), new Bestseller(line.title(), line.quantity()),
-                            (current, added) -> new Bestseller(current.title(), current.copies() + added.copies()));
-                }
+                long purchases = line.mode() == Mode.BUY ? line.quantity() : 0;
+                long rentals = line.mode() == Mode.RENT ? line.quantity() : 0;
+                booksOrdered.merge(line.bookId(), new Bestseller(line.title(), purchases, rentals),
+                        (current, added) -> new Bestseller(current.title(),
+                                current.purchases() + added.purchases(), current.rentals() + added.rentals()));
             }
         }
-        var bestsellers = booksSold.values().stream()
+        var bestsellers = booksOrdered.values().stream()
                 .sorted(Comparator.comparingLong(Bestseller::copies).reversed().thenComparing(Bestseller::title))
                 .toList();
         return new Sales(orders, paidValue, bestsellers);

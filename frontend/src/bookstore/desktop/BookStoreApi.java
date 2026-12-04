@@ -57,9 +57,9 @@ final class BookStoreApi {
         return session;
     }
 
-    Account register(String username, String password) {
+    Account register(String username, String password, String email) {
         var response = json("POST", users.resolve("/api/users"), null,
-                Map.of("username", username, "password", password), null);
+                Map.of("username", username, "password", password, "email", email), null);
         return read(response, "user", Account.class);
     }
 

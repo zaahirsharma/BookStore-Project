@@ -33,32 +33,34 @@ final class UserStore {
         }
     }
 
-    Account createCustomer(String name, String passwordHash) throws SQLException {
+    Account createCustomer(String name, String email, String passwordHash) throws SQLException {
         try (var connection = connect();
              var statement = connection.prepareStatement(
-                     "INSERT INTO users (username, password_hash, role) VALUES (?, ?, 'CUSTOMER')",
+                     "INSERT INTO users (username, email, password_hash, role) VALUES (?, ?, ?, 'CUSTOMER')",
                      Statement.RETURN_GENERATED_KEYS)) {
             statement.setString(1, name);
-            statement.setString(2, passwordHash);
+            statement.setString(2, email);
+            statement.setString(3, passwordHash);
             statement.executeUpdate();
             try (var keys = statement.getGeneratedKeys()) {
                 if (!keys.next()) {
                     throw new SQLException("MySQL returned no user ID");
                 }
-                return new Account(keys.getLong(1), name, null, "CUSTOMER");
+                return new Account(keys.getLong(1), name, email, "CUSTOMER");
             }
         }
     }
 
-    void seedAccount(String name, String role, String passwordHash) throws SQLException {
+    void seedAccount(String name, String email, String role, String passwordHash) throws SQLException {
         try (var connection = connect();
              var statement = connection.prepareStatement("""
-                     INSERT INTO users (username, role, password_hash) VALUES (?, ?, ?)
+                     INSERT INTO users (username, email, role, password_hash) VALUES (?, ?, ?, ?)
                      ON DUPLICATE KEY UPDATE id = id
                      """)) {
             statement.setString(1, name);
-            statement.setString(2, role);
-            statement.setString(3, passwordHash);
+            statement.setString(2, email);
+            statement.setString(3, role);
+            statement.setString(4, passwordHash);
             statement.executeUpdate();
         }
     }

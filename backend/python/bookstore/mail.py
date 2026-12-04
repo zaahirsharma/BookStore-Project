@@ -3,6 +3,8 @@ import logging
 import smtplib
 import ssl
 
+from .bills import render_bill, render_bill_text
+
 
 class BillMailer:
     def __init__(self, bills, env):
@@ -14,14 +16,16 @@ class BillMailer:
         self.username = env.get("SMTP_USERNAME")
         self.password = env.get("SMTP_PASSWORD")
 
-    def send(self, order_id, recipient):
+    def send(self, order, recipient):
+        order_id = order["id"]
         try:
             message = EmailMessage()
             message["From"] = self.sender
             message["To"] = recipient
             message["Subject"] = f"BookStore bill for order {order_id}"
             message["Message-ID"] = f"<bookstore-{order_id}@bookstore.example.test>"
-            message.set_content(f"Your bill for order {order_id} is attached.")
+            message.set_content(render_bill_text(order))
+            message.add_alternative(render_bill(order), subtype="html")
             message.add_attachment(self.bills.path_for(order_id).read_bytes(), maintype="text", subtype="html",
                                    filename=f"{order_id}.html")
             with smtplib.SMTP(self.host, self.port, timeout=4) as smtp:

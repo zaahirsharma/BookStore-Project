@@ -24,6 +24,9 @@ if [ ! -f .env ]; then
 fi
 
 docker compose up --detach --wait mysql
+# Pause older writers while account emails and billing eligibility change.
+docker compose stop users orders
 docker compose exec -T mysql sh -ec \
-    'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bookstore < /migrations/01-desktop-features.sql'
+    'cat /migrations/01-desktop-features.sql /migrations/02-require-user-email.sql |
+        MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bookstore'
 exec docker compose up --build --detach

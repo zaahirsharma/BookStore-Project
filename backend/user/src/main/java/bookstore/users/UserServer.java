@@ -25,10 +25,8 @@ import java.util.regex.Pattern;
 public final class UserServer {
     private static final int BCRYPT_COST = 11;
     private static final int MAX_BODY = 8192;
+    private static final String DEMO_MANAGER = "admin";
     private static final Pattern USERNAME = Pattern.compile("[A-Za-z0-9_.-]{3,32}");
-    private static final Pattern EMAIL = Pattern.compile(
-            "[A-Za-z0-9_%+~-]+(?:\\.[A-Za-z0-9_%+~-]+)*@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
-            + "(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+");
     private static final Pattern BEARER = Pattern.compile("(?i:Bearer) ([A-Za-z0-9_-]{43})");
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final ObjectMapper JSON = new ObjectMapper()
@@ -45,8 +43,8 @@ public final class UserServer {
         var env = System.getenv();
         var store = new UserStore(env.get("USER_DB_URL"), env.get("USER_DB_USER"), env.get("USER_DB_PASSWORD"));
         var app = new UserServer(store);
-        app.seed("customer", "CUSTOMER", env.get("DEMO_CUSTOMER_PASSWORD"));
-        app.seed("manager", "MANAGER", env.get("DEMO_MANAGER_PASSWORD"));
+        app.seed("customer", "customer@demo.bookstore.test", "CUSTOMER", env.get("DEMO_CUSTOMER_PASSWORD"));
+        app.seed(DEMO_MANAGER, "admin@demo.bookstore.test", "MANAGER", env.get("DEMO_MANAGER_PASSWORD"));
         var server = HttpServer.create(new InetSocketAddress(Integer.parseInt(env.getOrDefault("PORT", "8080"))), 64);
         server.createContext("/", app::handle);
         server.setExecutor(Executors.newFixedThreadPool(8));
@@ -54,12 +52,21 @@ public final class UserServer {
         System.out.println("BookStore user API listening on " + server.getAddress().getPort());
     }
 
-    private void seed(String name, String role, String password) throws SQLException {
-        if (password != null && store.findCredentials(name) == null) {
-            if (password.length() < 8 || !validPasswordSize(password)) {
-                throw new IllegalArgumentException("Demo password for " + name + " must be at least 8 and at most 72 UTF-8 bytes");
+    private void seed(String name, String email, String role, String password) throws SQLException {
+        if (password != null) {
+            var existing = store.findCredentials(name);
+            if (existing != null) {
+                if (!existing.account().role().equals(role)) {
+                    System.err.println("Skipped demo account " + name + " because the username belongs to another role.");
+                }
+                return;
             }
-            store.seedAccount(name, role, hashPassword(password));
+            boolean demoDefault = name.equals(DEMO_MANAGER) && password.equals("admin");
+            if ((!demoDefault && password.length() < 8) || !validPasswordSize(password)) {
+                throw new IllegalArgumentException("Custom demo password for " + name
+                        + " must be at least 8 characters and at most 72 UTF-8 bytes");
+            }
+            store.seedAccount(name, EmailAddress.normalize(email), role, hashPassword(password));
         }
     }
 
@@ -97,21 +104,25 @@ public final class UserServer {
     }
 
     private void register(HttpExchange exchange) throws IOException, SQLException {
-        JsonNode body = readBody(exchange, Set.of("username", "password"));
+        JsonNode body = readBody(exchange, Set.of("username", "password", "email"));
         String username = body.path("username").asText().strip();
         String password = body.path("password").asText();
         if (!USERNAME.matcher(username).matches()) {
             throw new ApiError(400, "Username must be 3–32 letters, digits, periods, underscores, or hyphens");
         }
+        if (username.equalsIgnoreCase(DEMO_MANAGER)) {
+            throw new ApiError(409, "Username is reserved");
+        }
         if (password.length() < 8 || !validPasswordSize(password)) {
             throw new ApiError(400, "Password must be at least 8 characters and at most 72 UTF-8 bytes");
         }
+        String email = requireEmail(body);
         UserStore.Account account;
         try {
-            account = store.createCustomer(username.toLowerCase(Locale.ROOT), hashPassword(password));
+            account = store.createCustomer(username.toLowerCase(Locale.ROOT), email, hashPassword(password));
         } catch (SQLException error) {
             if (error.getErrorCode() == 1062) {
-                throw new ApiError(409, "Username is already registered");
+                throw new ApiError(409, "Username or email is already registered");
             }
             throw error;
         }
@@ -123,18 +134,22 @@ public final class UserServer {
         if (!account.role().equals("CUSTOMER")) {
             throw new ApiError(403, "Email notifications are available to customer accounts");
         }
-        var body = readBody(exchange, Set.of("email"));
-        String email = body.path("email").asText().strip().toLowerCase(Locale.ROOT);
-        if (!email.isEmpty() && (email.length() > 254 || email.indexOf('@') > 64 || !EMAIL.matcher(email).matches())) {
-            throw new ApiError(400, "Enter a valid email address or leave the field blank");
-        }
+        String email = requireEmail(readBody(exchange, Set.of("email")));
         try {
-            send(exchange, 200, Map.of("user", store.updateEmail(account, email.isEmpty() ? null : email)));
+            send(exchange, 200, Map.of("user", store.updateEmail(account, email)));
         } catch (SQLException error) {
             if (error.getErrorCode() == 1062) {
                 throw new ApiError(409, "Email is already connected to an account");
             }
             throw error;
+        }
+    }
+
+    private static String requireEmail(JsonNode body) {
+        try {
+            return EmailAddress.normalize(body.path("email").asText());
+        } catch (IllegalArgumentException error) {
+            throw new ApiError(400, error.getMessage());
         }
     }
 

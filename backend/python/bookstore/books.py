@@ -9,6 +9,7 @@ from pymongo import MongoClient, ReturnDocument, timeout
 from pymongo.errors import PyMongoError
 from pymongo.write_concern import WriteConcern
 
+from .catalog_seed import DEMO_BOOKS
 from .http import ApiError, create_app, json_object, require_user
 from .validation import BOOK_ID, UUID4, checkout_items, pagination
 
@@ -29,19 +30,22 @@ class BookCatalog:
         with timeout(30):
             self.books.create_index([("title", 1), ("_id", 1)], name="catalog_title")
             self.reviews.create_index([("book_id", 1), ("updated_at", -1), ("_id", 1)], name="reviews_by_book")
-            books = (
-                ("000000000000000000000001", "Pride and Prejudice", "Jane Austen", 1299, 399, 20),
-                ("000000000000000000000002", "Emma", "Jane Austen", 1199, 349, 15),
-                ("000000000000000000000003", "Frankenstein", "Mary Shelley", 1399, 449, 16),
-                ("000000000000000000000004", "The Time Machine", "H. G. Wells", 999, 299, 12),
-                ("000000000000000000000005", "Jane Eyre", "Charlotte Brontë", 1499, 499, 10),
-            )
-            for book_id, title, author, price, rental_price, copies in books:
+            for seed_id, title, author, price, rental_price, copies, rating, comment in DEMO_BOOKS:
+                book_id = ObjectId(f"{seed_id:024x}")
                 self.books.update_one(
-                    {"_id": ObjectId(book_id)},
+                    {"_id": book_id},
                     {"$setOnInsert": {
                         "title": title, "author": author, "price_cents": price,
                         "rental_price_cents": rental_price, "available_copies": copies,
+                    }},
+                    upsert=True,
+                )
+                self.reviews.update_one(
+                    {"_id": f"{book_id}:sample"},
+                    {"$setOnInsert": {
+                        "book_id": book_id, "user_id": None, "username": "Sample review",
+                        "rating": rating, "comment": comment,
+                        "updated_at": datetime(1970, 1, 1, tzinfo=timezone.utc),
                     }},
                     upsert=True,
                 )
@@ -70,7 +74,14 @@ class BookCatalog:
                 None,
             )
             if unavailable is not None:
-                result = {"error": f"Book {unavailable} is unavailable in the requested quantity"}
+                book = catalog.get(unavailable)
+                if book is None:
+                    message = "A book in your cart is no longer available."
+                elif book["available_copies"] == 0:
+                    message = f"“{book['title']}” is out of stock."
+                else:
+                    message = f"“{book['title']}” has only {book['available_copies']} available."
+                result = {"error": message[:255]}
             else:
                 lines = []
                 for item in items:

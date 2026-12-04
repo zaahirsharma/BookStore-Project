@@ -10,14 +10,24 @@ def money(cents):
 
 
 def render_bill(order):
+    cell = "padding:8px 6px;border-bottom:1px solid #ddd2c7;vertical-align:top"
+    header = f"{cell};background:#f4eeea;color:#412831"
+    headings = ("Book", "Type", "Qty", "Unit price", "Amount")
+    columns = "".join(
+        f'<th scope="col" align="{align}" style="{header}">{label}</th>'
+        for label, align in zip(headings, ("left", "left", "right", "right", "right"))
+    )
     rows = []
     for item in order["items"]:
         title = html.escape(item["title"])
+        mode = html.escape(item["mode"].title())
         price = money(item["unit_price_cents"])
         subtotal = money(item["unit_price_cents"] * item["quantity"])
         rows.append(
-            f"<tr><td>{title}</td><td>{html.escape(item['mode'])}</td>"
-            f"<td>{item['quantity']}</td><td>{price}</td><td>{subtotal}</td></tr>"
+            f'<tr><td style="{cell};overflow-wrap:anywhere">{title}</td><td style="{cell}">{mode}</td>'
+            f'<td align="right" style="{cell}">{item["quantity"]}</td>'
+            f'<td align="right" style="{cell};white-space:nowrap">{price}</td>'
+            f'<td align="right" style="{cell};white-space:nowrap">{subtotal}</td></tr>'
         )
     order_id = html.escape(order["id"])
     total = money(order["total_cents"])
@@ -26,25 +36,39 @@ def render_bill(order):
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BookStore bill {order_id}</title>
-<style>
-body {{ font: 16px system-ui, sans-serif; margin: 2rem auto; max-width: 48rem; padding: 0 1rem; }}
-table {{ border-collapse: collapse; width: 100%; }}
-th, td {{ text-align: left; padding: .6rem; border-bottom: 1px solid #999; }}
-tfoot th {{ text-align: right; }}
-</style>
 </head>
 <body>
-<h1>BookStore bill</h1>
-<p>Order ID: {order_id}</p>
-<table>
-<thead><tr><th>Book</th><th>Type</th><th>Quantity</th><th>Unit price</th><th>Amount</th></tr></thead>
+<div style="max-width:640px;margin:20px auto;padding:0 12px;font:14px/1.5 Arial,sans-serif;color:#30252a">
+<div style="background:#382832;color:#fff;padding:16px">
+<div style="font-size:14px;font-weight:bold">BookStore</div>
+<h1 style="margin:2px 0 0;font-size:24px">Order bill</h1>
+</div>
+<p style="margin:12px 0 16px;overflow-wrap:anywhere"><strong>Order ID:</strong> {order_id}</p>
+<table width="100%" style="border-collapse:collapse;font-size:14px">
+<thead><tr>{columns}</tr></thead>
 <tbody>{''.join(rows)}</tbody>
-<tfoot><tr><th colspan="4" scope="row">Total due</th><td>{total}</td></tr></tfoot>
+<tfoot><tr>
+<th colspan="4" scope="row" align="right" style="{header};font-size:16px">Total due</th>
+<td align="right" style="{header};font-size:16px;font-weight:bold;white-space:nowrap">{total}</td>
+</tr></tfoot>
 </table>
+</div>
 </body>
 </html>
 """
+
+
+def render_bill_text(order):
+    lines = ["BookStore order bill", f"Order ID: {order['id']}", ""]
+    for item in order["items"]:
+        quantity = item["quantity"]
+        unit = item["unit_price_cents"]
+        lines.append(f"{item['title']} ({item['mode'].title()})")
+        lines.append(f"  {quantity} × {money(unit)} = {money(quantity * unit)}")
+    lines.extend(("", f"Total due: {money(order['total_cents'])}"))
+    return "\n".join(lines)
 
 
 class BillFiles:

@@ -1,9 +1,10 @@
 CREATE TABLE users (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     username VARCHAR(32) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL UNIQUE,
-    email VARCHAR(254) CHARACTER SET ascii COLLATE ascii_general_ci NULL DEFAULT NULL UNIQUE,
+    email VARCHAR(254) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL UNIQUE,
     password_hash CHAR(60) CHARACTER SET ascii NOT NULL,
-    role ENUM('CUSTOMER', 'MANAGER') NOT NULL
+    role ENUM('CUSTOMER', 'MANAGER') NOT NULL,
+    CONSTRAINT users_email_nonblank CHECK (CHAR_LENGTH(TRIM(email)) > 0)
 );
 
 CREATE TABLE sessions (

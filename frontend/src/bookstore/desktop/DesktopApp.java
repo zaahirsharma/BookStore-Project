@@ -1,5 +1,6 @@
 package bookstore.desktop;
 
+import bookstore.users.EmailAddress;
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.beans.property.ReadOnlyObjectWrapper;
@@ -28,6 +29,7 @@ import javafx.scene.layout.VBox;
 import javafx.scene.web.WebView;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
+import javafx.stage.Window;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -54,7 +56,7 @@ public final class DesktopApp extends Application {
     public void start(Stage primaryStage) {
         stage = primaryStage;
         frame = new BorderPane();
-        Scene scene = new Scene(frame, 1080, 720);
+        Scene scene = new Scene(frame, 1140, 760);
         scene.getStylesheets().add(DesktopApp.class.getResource("desktop.css").toExternalForm());
         stage.setMinWidth(860);
         stage.setMinHeight(650);
@@ -94,25 +96,30 @@ public final class DesktopApp extends Application {
     private void showRegistration() {
         TextField username = new TextField();
         PasswordField password = new PasswordField();
+        TextField email = new TextField();
+        email.setPromptText("you@example.com");
         Button submit = primary("Create account", () -> {
             String name = username.getText().strip();
             String secret = password.getText();
+            String address = email.getText();
             if (name.isBlank() || secret.isEmpty()) {
                 tell("Enter a username and password.");
                 return;
             }
-            perform("Creating account…", () -> api.register(name, secret), account -> {
+            perform("Creating account…", () -> api.register(name, secret, address), account -> {
                 showSignIn(Role.CUSTOMER, account.username());
                 tell("Account created. Sign in with your new password.");
             });
         });
-        showEntryForm("Create a customer account", "Choose a username and password.",
-                form(new String[]{"Username", "Password"}, username, password),
+        Label validation = emailValidation(email, submit);
+        submit.setDefaultButton(true);
+        showEntryForm("Create a customer account", "Choose a username and password and enter your email address.",
+                form(new String[]{"Username", "Password", "Email address"}, username, password, email), validation,
                 actions(button("Back to sign in", () -> showSignIn(Role.CUSTOMER, "")), submit));
     }
 
-    private void showEntryForm(String title, String description, GridPane fields, HBox buttons) {
-        VBox card = page(title, description, fields, buttons);
+    private void showEntryForm(String title, String description, Node... content) {
+        VBox card = page(title, description, content);
         card.getStyleClass().add("entry-card");
         card.setMaxSize(480, Region.USE_PREF_SIZE);
         BorderPane wrapper = new BorderPane(card);
@@ -154,22 +161,46 @@ public final class DesktopApp extends Application {
 
     private void showEmailNotifications() {
         String currentEmail = currentAccount().email();
-        TextField email = new TextField(currentEmail == null ? "" : currentEmail);
+        boolean needsEmail = EmailAddress.isMigrationPlaceholder(currentEmail);
+        TextField email = new TextField(needsEmail ? "" : currentEmail);
         email.setPromptText("you@example.com");
         GridPane fields = form(new String[]{"Email address"}, email);
         fields.setMaxWidth(480);
         Button save = primary("Save settings", () -> {
             Session current = session;
-            String address = email.getText().strip();
+            String address = email.getText();
             perform("Saving email settings…", () -> api.updateEmail(current, address), account -> {
                 session = new Session(current.token(), account);
-                email.setText(account.email() == null ? "" : account.email());
-                tell(account.email() == null ? "Bill emails are off." : "Future bills will be sent to " + account.email() + ".");
+                showEmailNotifications();
+                tell("Future bills will be sent to " + account.email() + ".");
             });
         });
+        Label validation = emailValidation(email, save);
         save.setDefaultButton(true);
-        showPage("Email notifications", "Add an address to receive bills for future orders. Leave it blank to turn bill emails off.",
-                fields, actions(save));
+        showPage("Email notifications", needsEmail
+                        ? "Enter an email address to receive bills for future orders."
+                        : "Update the email address for future order bills.",
+                fields, validation, actions(save));
+    }
+
+    private static Label emailValidation(TextField email, Button submit) {
+        Label validation = label("", "status");
+        validation.setWrapText(true);
+        validation.managedProperty().bind(validation.visibleProperty());
+        validation.visibleProperty().bind(validation.textProperty().isNotEmpty());
+        Runnable validate = () -> {
+            try {
+                EmailAddress.normalize(email.getText());
+                validation.setText("");
+                submit.setDisable(false);
+            } catch (IllegalArgumentException invalid) {
+                validation.setText(email.getText().isEmpty() ? "" : invalid.getMessage());
+                submit.setDisable(true);
+            }
+        };
+        email.textProperty().addListener((observable, previous, typed) -> validate.run());
+        validate.run();
+        return validation;
     }
 
     private void showHeader() {
@@ -225,6 +256,10 @@ public final class DesktopApp extends Application {
 
     void showPage(String title, String description, Node... content) {
         frame.setCenter(page(title, description, content));
+    }
+
+    Window window() {
+        return stage;
     }
 
     private VBox page(String title, String description, Node... content) {
@@ -337,21 +372,28 @@ public final class DesktopApp extends Application {
     }
 
     static TableView<Book> bookTable() {
+        TableColumn<Book, Integer> stock = column("Availability", Book::availableCopies, 1.1);
+        stock.setCellFactory(ignored -> new TableCell<>() {
+            private final Label badge = new Label();
+
+            @Override
+            protected void updateItem(Integer amount, boolean empty) {
+                super.updateItem(amount, empty);
+                if (empty || amount == null) {
+                    setGraphic(null);
+                    return;
+                }
+                badge.setText(amount == 0 ? "Out of stock" : amount + " in stock");
+                badge.getStyleClass().setAll("label", amount == 0 ? "stock-empty" : "stock");
+                setGraphic(badge);
+            }
+        });
         return table(List.of(), "No books found",
                 column("Title", Book::title, 2),
                 column("Author", Book::author, 1.5),
                 priceColumn("Buy price", Book::priceCents, 0.8),
                 priceColumn("Rent price", Book::rentalPriceCents, 0.8),
-                column("In stock", Book::availableCopies, 0.7));
-    }
-
-    static TableView<CartLine> cartTable(List<CartLine> lines) {
-        return table(lines, "Your cart is empty",
-                column("Title", line -> line.book().title(), 2),
-                column("Type", CartLine::mode, 0.8),
-                column("Quantity", CartLine::quantity, 0.8),
-                priceColumn("Unit price", line -> line.book().priceFor(line.mode()), 0.9),
-                priceColumn("Amount", CartLine::amount, 0.9));
+                stock);
     }
 
     static TableView<Order> orderTable(boolean includeCustomer) {

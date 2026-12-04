@@ -110,9 +110,9 @@ class OrderStore:
                 cursor.execute(
                     """
                     INSERT INTO bill_emails (order_id, recipient)
-                    SELECT %s, email FROM users WHERE id = %s AND email IS NOT NULL
+                    SELECT %s, email FROM users WHERE id = %s AND email NOT LIKE %s
                     """,
-                    (order_id, checkout["user_id"]),
+                    (order_id, checkout["user_id"], "%@bookstore.invalid"),
                 )
                 order = self.read_order(cursor, order_id)
                 # The file is written under the stable order ID. It only becomes
@@ -235,7 +235,8 @@ class OrderStore:
                 (attempt, order_id),
             )
             connection.commit()
-            if mailer.send(order_id, pending["recipient"]):
+            order = self.read_order(cursor, order_id)
+            if mailer.send(order, pending["recipient"]):
                 cursor.execute(
                     """
                     UPDATE bill_emails SET sent_at = CURRENT_TIMESTAMP
